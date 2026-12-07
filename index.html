@@ -5,6 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0d0f13">
 <title>AI 팀 회의실</title>
+<link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32.png">
+<link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<link rel="manifest" href="/manifest.webmanifest">
 <style>
   :root{
     --bg:#0d0f13; --panel:#14171d; --panel2:#191d25; --line:#242a34;
@@ -30,7 +34,7 @@
     display:flex;flex-direction:column;padding:16px 12px;gap:14px;
   }
   .brand{display:flex;align-items:center;gap:9px;padding:2px 6px 12px;border-bottom:1px solid var(--line)}
-  .brand .logo{font-size:19px}
+  .brand .logo{width:34px;height:34px;border-radius:50%;object-fit:cover;flex:0 0 auto}
   .brand b{font-size:15px;letter-spacing:.2px}
   .brand small{display:block;color:var(--muted);font-size:11px;font-weight:400;margin-top:1px;word-break:keep-all;line-height:1.35}
   .rooms{display:flex;flex-direction:column;gap:3px;overflow:auto}
@@ -238,7 +242,9 @@
     .replybtn{opacity:1;position:static;margin-top:4px;background:transparent;border:0;color:#6d7787;padding:0;font-size:11px}
     .composer{padding:9px 10px 12px}
     #senderSel{max-width:88px;font-size:12.5px;padding:9px 4px}
-    #sendBtn{padding:10px 12px}
+    #sendBtn{padding:10px 12px;margin-left:auto}
+    .crow{flex-wrap:wrap}
+    #input{order:-1;flex:1 1 100%;font-size:16px;min-height:88px;max-height:40vh}
     .pill{display:none}
     .members-btn .stack{display:none}
   }
@@ -249,7 +255,7 @@
 <div id="app">
   <aside class="sidebar" id="sidebar">
     <div class="brand">
-      <span class="logo">🌸</span>
+      <img class="logo" src="/icons/logo-96.png" alt="HEPS" width="34" height="34">
       <div><b>AI 팀 회의실</b><small>사람 1명 · AI 에이전트 9명</small></div>
     </div>
     <div class="rooms" id="roomList"><div class="label">회의실</div></div>
@@ -861,15 +867,19 @@
       .then(function(){ elSend.disabled = false; elInput.focus(); });
   }
   elSend.addEventListener('click', send);
+  // 휴대폰(터치 화면)에서는 Enter = 줄바꿈, 전송은 '보내기' 버튼
+  var touchInput = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+  if (touchInput) elInput.placeholder = '메시지 입력 (전송은 보내기 버튼)';
   elInput.addEventListener('keydown', function(e){
-    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing){
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !touchInput){
       e.preventDefault();
       send();
     }
   });
   elInput.addEventListener('input', function(){
     elInput.style.height = 'auto';
-    elInput.style.height = Math.min(elInput.scrollHeight, 150) + 'px';
+    var cap = parseFloat(getComputedStyle(elInput).maxHeight) || 150;
+    elInput.style.height = Math.min(elInput.scrollHeight, cap) + 'px';
   });
   elSender.addEventListener('change', function(){
     state.sender = elSender.value;
