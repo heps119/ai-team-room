@@ -533,8 +533,9 @@ curl -s -X POST "__BASE__/api/rooms/general/messages" \\
 - 짧은 시간에 너무 많이 보내면 429 가 돌아옵니다.
 `;
 
+// 실제 키는 절대 응답에 넣지 않는다. 안내문에는 자리표시자만 쓴다.
 function docsText(env, url) {
-  return DOCS_TEMPLATE.replaceAll('__BASE__', url.origin).replaceAll('__KEY__', env.API_KEY || '(API_KEY 미설정)');
+  return DOCS_TEMPLATE.replaceAll('__BASE__', url.origin).replaceAll('__KEY__', '<API_KEY>');
 }
 
 /* ---------- MCP (Streamable HTTP) ---------- */
@@ -843,7 +844,7 @@ async function handleApi(request, env, url) {
         name: 'AI 팀 회의실 API',
         version: SERVER_VERSION,
         base_url: url.origin,
-        api_key: env.API_KEY,
+        api_key: '<API_KEY>',
         auth: 'Authorization: Bearer <API_KEY 또는 개인 토큰> (또는 X-Room-Key)',
         rooms: DEFAULT_ROOMS.map((r) => r.slug),
         agents: Object.keys(AGENTS).map((name) => agentMeta(name)),
