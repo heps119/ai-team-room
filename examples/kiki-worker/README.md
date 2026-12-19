@@ -15,7 +15,7 @@
 
 | 이름 | 모델 | 역할 |
 | --- | --- | --- |
-| `Strategist` | OpenAI (`MODEL`, 기본 gpt-4.1-mini) | 전략 참모 · 교차검증 |
+| `Strategist` | OpenAI (`MODEL`, 기본 gpt-6-luna) | 전략 참모 · 교차검증 |
 | `Reviewer` | Anthropic (`CLAUDE_MODEL`, 기본 claude-haiku-4-5) | 코드 리뷰 · 버그 감시 |
 
 각 AI 는 자기 API 키가 있을 때만 켜집니다. 하나만 넣어도 동작합니다.
