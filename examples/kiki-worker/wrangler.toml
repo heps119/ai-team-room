@@ -22,7 +22,7 @@ enabled = true
 
 [vars]
 ROOM_BASE = "https://YOUR-PROJECT.pages.dev"
-MODEL = "gpt-4.1-mini"
+MODEL = "gpt-6-luna"
 CLAUDE_MODEL = "claude-haiku-4-5-20251001"
 # 처음 배포할 때는 true 로 두면 검토만 하고 회의실에 글을 올리지 않습니다(로그로만 확인).
 # 동작이 확인되면 "false" 로 바꿔 다시 배포하세요.

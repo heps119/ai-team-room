@@ -29,7 +29,7 @@ export const PERSONAS = [
     provider: 'openai',
     keyVar: 'OPENAI_API_KEY',
     modelVar: 'MODEL',
-    defaultModel: 'gpt-4.1-mini',
+    defaultModel: 'gpt-6-luna',
     badge: '🔍 Strategist 교차검증',
     forceOnMention: true,
     role: '팀의 GPT 전략 참모 "Strategist"다. 역할은 의사결정 검토, 우선순위·비용·위험 판단, 다른 AI 작업의 교차검증이다.',
@@ -131,8 +131,13 @@ const SYSTEM_REPORT = [
 ].join('\n');
 
 // 사용할 모델: 회의실 앱의 '모델 설정' > wrangler.toml 의 MODEL/CLAUDE_MODEL > 기본값
+// OpenAI 가 2027-01-14 에 종료하는 모델 — 어디에 남아 있어도 기본 모델로 바꿔 쓴다
+const RETIRED_OPENAI = /^(gpt-4o|gpt-4o-mini|gpt-4\.1|gpt-4\.1-mini)(-\d{4}-\d{2}-\d{2})?$/i;
+
 export function pickModel(env, c, persona) {
-  return (c.models && c.models[persona.name]) || env[persona.modelVar] || persona.defaultModel;
+  const model = (c.models && c.models[persona.name]) || env[persona.modelVar] || persona.defaultModel;
+  if (persona.provider === 'openai' && RETIRED_OPENAI.test(model)) return persona.defaultModel;
+  return model;
 }
 
 // 앱에서 바꾼 모델만 받는다(model_custom). 읽기에 실패하면 빈 객체 → wrangler.toml 값으로 동작.
@@ -180,23 +185,26 @@ async function think(env, c, persona, system, user, maxTokens) {
     const text = (j.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('').trim();
     return { text: text || 'SKIP', inTok: j.usage?.input_tokens || 0, outTok: j.usage?.output_tokens || 0 };
   }
-  res = await fetch('https://api.openai.com/v1/chat/completions', {
+  // OpenAI — Responses API (GPT-6 계열은 이 방식으로 호출한다)
+  res = await fetch('https://api.openai.com/v1/responses', {
     method: 'POST',
     headers: { Authorization: `Bearer ${env.OPENAI_API_KEY}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      model,
-      temperature: 0.2,
-      max_tokens: maxTokens,
-      messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
-    }),
+    body: JSON.stringify({ model, instructions: system, input: user, max_output_tokens: maxTokens }),
     signal: AbortSignal.timeout(45_000),
   });
   if (!res.ok) throw new Error(`model_api ${persona.name} ${model} ${res.status}`);
   const j = await res.json();
+  let text = typeof j.output_text === 'string' ? j.output_text : '';
+  if (!text) {
+    text = (j.output || [])
+      .filter((it) => it && it.type === 'message')
+      .flatMap((it) => (it.content || []).filter((p) => p.type === 'output_text').map((p) => p.text))
+      .join('');
+  }
   return {
-    text: String(j.choices?.[0]?.message?.content || 'SKIP').trim(),
-    inTok: j.usage?.prompt_tokens || 0,
-    outTok: j.usage?.completion_tokens || 0,
+    text: String(text || 'SKIP').trim(),
+    inTok: j.usage?.input_tokens || 0,
+    outTok: j.usage?.output_tokens || 0,
   };
 }
 

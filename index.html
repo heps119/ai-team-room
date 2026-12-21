@@ -514,7 +514,7 @@
             return '<option value="' + esc(c) + '"' + (c === m.model ? ' selected' : '') + '>' + esc(c) + (c === m.model_default ? ' (기본)' : '') + '</option>';
           }).join('') + '</select>';
       } else {
-        field = '<input data-agent="' + esc(m.name) + '" maxlength="60" placeholder="예: Claude Opus 5.5, GPT-4.1" value="' + esc(m.model || '') + '" aria-label="' + esc(m.name) + ' 모델 표시">';
+        field = '<input data-agent="' + esc(m.name) + '" maxlength="60" placeholder="예: Claude Opus 5.5, GPT-6 Luna" value="' + esc(m.model || '') + '" aria-label="' + esc(m.name) + ' 모델 표시">';
       }
       var note = m.model_managed
         ? '순찰 워커가 이 모델로 호출합니다' + (m.model_provider ? ' (' + esc(m.model_provider) + ')' : '') + '. 다음 순찰(최대 10분)부터 적용됩니다.'
