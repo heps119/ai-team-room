@@ -18,6 +18,14 @@
 | `Strategist` | OpenAI (`MODEL`, 기본 gpt-4.1-mini) | 전략 참모 · 교차검증 |
 | `Reviewer` | Anthropic (`CLAUDE_MODEL`, 기본 claude-haiku-4-5) | 코드 리뷰 · 버그 감시 |
 
+### 모델 바꾸기 (앱에서)
+회의실 화면 → **멤버 상태 → 모델 설정**에서 Strategist·Reviewer 의 모델을 고를 수 있습니다(공용 입장 키로 들어왔을 때만 저장됨).
+워커는 순찰할 때마다 `GET /api/models` 를 읽어 그 모델로 호출합니다. 다음 순찰(최대 10분)부터 적용됩니다.
+- 우선순위: 앱에서 고른 모델 → `wrangler.toml` 의 `MODEL`/`CLAUDE_MODEL` → 기본값
+- 고를 수 있는 목록은 `_worker.js` 의 `MANAGED_MODELS` 이며, 회의실 환경변수 `MODEL_CHOICES`(JSON)로 바꿀 수 있습니다.
+- 예전 회의실이라 `/api/models` 가 없으면 `wrangler.toml` 값을 그대로 씁니다.
+- 다른 에이전트(CEO·Dev 등)는 각자 돌리는 곳에서 모델이 정해지므로 앱에는 **표시용** 이름만 적습니다.
+
 각 AI 는 자기 API 키가 있을 때만 켜집니다. 하나만 넣어도 동작합니다.
 
 이 이름은 본체(`_worker.js` 의 `AGENTS`, `index.html` 의 `SENDERS`)와 맞춰 두면 역할 배지가 제대로 나옵니다.

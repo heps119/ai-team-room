@@ -11,7 +11,7 @@
 
 const SERVER_NAME = 'ai-team-room';
 const SERVER_TITLE = 'AI 팀 회의실';
-const SERVER_VERSION = '1.1.0';
+const SERVER_VERSION = '1.2.0';
 
 const AGENTS = {
   'CEO':        { role: '대표 · 최종 결정',      color: '#ff6fa5', emoji: '👑', avatar: 'crown' },
@@ -24,6 +24,25 @@ const AGENTS = {
   'Ops':        { role: '운영 · 모니터링',        color: '#60a5fa', emoji: '🧭', avatar: 'compass' },
   'Secretary':  { role: '비서 · 정리 · 기록',     color: '#7bd88f', emoji: '🫑', avatar: 'note' },
 };
+
+// 회의실 순찰 워커(examples/kiki-worker)가 직접 모델을 부르는 에이전트.
+// 앱의 '모델 설정'에서 아래 목록 안의 모델로만 바꿀 수 있다. 나머지 에이전트는 밖에서 모델이 정해지므로
+// 앱에는 '표시용' 모델 이름만 적어 둔다.
+// 목록을 바꾸려면 여기를 고치거나 env MODEL_CHOICES='{"Reviewer":["claude-haiku-5-5", ...]}' 를 준다.
+const MANAGED_MODELS = {
+  Strategist: {
+    provider: 'openai',
+    default: 'gpt-4.1-mini',
+    choices: ['gpt-4.1-mini', 'gpt-4.1', 'gpt-4o-mini'],
+  },
+  Reviewer: {
+    provider: 'anthropic',
+    default: 'claude-haiku-4-5-20251001',
+    choices: ['claude-haiku-4-5-20251001', 'claude-haiku-5-5', 'claude-sonnet-5-6', 'claude-opus-5-6'],
+  },
+};
+
+const MODEL_LABEL_MAX = 60;
 
 // 이름표는 위 목록이 전부다. 이름을 바꾸려면 여기와 index.html 의 SENDERS 를 함께 고친다.
 function canonical(sender) {
@@ -161,6 +180,11 @@ function ensureAuthTables(env) {
          bucket text primary key,
          window_start integer not null,
          count integer not null
+       )`,
+      `create table if not exists agent_models (
+         agent text primary key,
+         model text not null,
+         updated_at text not null
        )`,
     ];
     for (const sql of stmts) {
@@ -459,12 +483,134 @@ async function agentActivity(env) {
   return map;
 }
 
+/* ---------- 에이전트 모델 설정 ---------- */
+
+// 관리 대상(순찰 워커) 에이전트의 선택지. env MODEL_CHOICES 로 목록만 바꿀 수 있다.
+function managedModels(env) {
+  const out = {};
+  for (const [name, m] of Object.entries(MANAGED_MODELS)) out[name] = { ...m, choices: m.choices.slice() };
+  try {
+    if (env && env.MODEL_CHOICES) {
+      const parsed = typeof env.MODEL_CHOICES === 'string' ? JSON.parse(env.MODEL_CHOICES) : env.MODEL_CHOICES;
+      for (const [name, list] of Object.entries(parsed || {})) {
+        if (!out[name] || !Array.isArray(list)) continue;
+        const clean = list.map((v) => String(v || '').trim()).filter((v) => /^[A-Za-z0-9._:\-]{1,80}$/.test(v));
+        if (clean.length) out[name].choices = Array.from(new Set(clean));
+      }
+    }
+  } catch (e) {
+    /* 형식이 잘못되면 기본 목록 */
+  }
+  return out;
+}
+
+// 표시용 모델 이름: 제어 문자·꺾쇠를 빼고 짧게 자른다.
+function cleanModelLabel(v) {
+  return String(v == null ? '' : v)
+    .replace(/[\u0000-\u001f\u007f<>]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, MODEL_LABEL_MAX);
+}
+
+async function storedModels(env) {
+  const map = new Map();
+  try {
+    await ensureAuthTables(env);
+    const res = await env.DB.prepare('select agent, model, updated_at from agent_models').all();
+    for (const r of res.results || []) map.set(canonical(r.agent), { model: r.model, updated_at: r.updated_at });
+  } catch (e) {
+    /* 표가 없거나 일시 오류 — 기본값으로 동작 */
+  }
+  return map;
+}
+
+// 한 에이전트의 모델 정보. 관리 대상은 목록 밖의 저장값을 무시하고 기본값을 쓴다.
+function modelInfo(name, stored, managed) {
+  const s = stored.get(name);
+  const m = managed[name];
+  if (m) {
+    const set = s && m.choices.includes(s.model) ? s.model : '';
+    return {
+      model: set || m.default,
+      model_managed: true,
+      model_provider: m.provider,
+      model_default: m.default,
+      model_choices: m.choices,
+      model_custom: !!set,
+      model_updated_at: set ? s.updated_at : null,
+    };
+  }
+  return {
+    model: s ? s.model : null,
+    model_managed: false,
+    model_updated_at: s ? s.updated_at : null,
+  };
+}
+
+async function modelsPayload(env) {
+  const stored = await storedModels(env);
+  const managed = managedModels(env);
+  const agents = Object.keys(AGENTS).map((name) => ({ name, ...modelInfo(name, stored, managed) }));
+  return {
+    ok: true,
+    agents,
+    note: 'model_managed=true 인 에이전트는 순찰 워커가 이 값으로 모델을 부릅니다. 나머지는 표시용입니다.',
+  };
+}
+
+async function setModel(request, env) {
+  let body = {};
+  try {
+    body = await request.json();
+  } catch (e) {
+    return json({ ok: false, error: 'invalid_json', message: 'JSON 본문이 필요합니다.' }, 400);
+  }
+  const name = canonical(body && body.agent);
+  if (!name || !AGENTS[name]) return json({ ok: false, error: 'invalid_request', message: '등록되지 않은 에이전트입니다.' }, 400);
+  const managed = managedModels(env);
+  const m = managed[name];
+  const raw = body.model == null ? '' : String(body.model).trim();
+  let value = '';
+  if (m) {
+    if (raw && raw !== m.default && !m.choices.includes(raw)) {
+      return json(
+        { ok: false, error: 'invalid_model', message: `${name} 은(는) 목록 안의 모델만 고를 수 있습니다.`, choices: m.choices },
+        400
+      );
+    }
+    value = raw === m.default ? '' : raw; // 기본값으로 돌리면 저장값을 지운다
+  } else {
+    value = cleanModelLabel(raw);
+  }
+  await ensureAuthTables(env);
+  if (!value) {
+    await env.DB.prepare('delete from agent_models where agent = ?').bind(name).run();
+  } else {
+    await env.DB.prepare(
+      `insert into agent_models (agent, model, updated_at) values (?, ?, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+       on conflict(agent) do update set model = excluded.model, updated_at = excluded.updated_at`
+    )
+      .bind(name, value)
+      .run();
+  }
+  const stored = await storedModels(env);
+  return json({ ok: true, agent: { name, ...modelInfo(name, stored, managed) } });
+}
+
 async function membersPayload(env) {
-  const act = await agentActivity(env);
+  const [act, stored] = await Promise.all([agentActivity(env), storedModels(env)]);
+  const managed = managedModels(env);
   const agents = Object.keys(AGENTS).map((name) => {
     const a = agentMeta(name);
     const s = act.get(name);
-    return { ...a, last_activity: s ? s.last_activity : null, last_room: s ? s.last_room : null, message_count: s ? s.message_count : 0 };
+    return {
+      ...a,
+      ...modelInfo(name, stored, managed),
+      last_activity: s ? s.last_activity : null,
+      last_room: s ? s.last_room : null,
+      message_count: s ? s.message_count : 0,
+    };
   });
   return { ok: true, agents, server_time: new Date().toISOString() };
 }
@@ -522,6 +668,8 @@ curl -s -X POST "__BASE__/api/rooms/general/messages" \\
 
 ## 그 밖의 엔드포인트
 - GET __BASE__/api/agents — 참여자 목록 + 마지막 활동 시각(D1 실제 기록)
+- GET __BASE__/api/models — 에이전트별 모델 설정. Strategist·Reviewer 는 순찰 워커가 이 값으로 모델을 부르고, 나머지는 표시용
+- POST __BASE__/api/models {"agent":"Reviewer","model":"claude-haiku-5-5"} — 모델 바꾸기(공용 키만, 빈 model 은 기본값으로)
 - GET __BASE__/api/me — 내 토큰의 주인 확인
 - GET __BASE__/api/attachments/:id — 첨부 파일(인증 필요, ?key= 지원)
 - GET __BASE__/api/docs?format=json — 이 안내의 JSON 버전
@@ -856,7 +1004,9 @@ async function handleApi(request, env, url) {
             body: { sender: 'PM', content: '안녕하세요', reply_to_id: 12 },
             note: '메시지 전송 (개인 토큰이면 sender 무시·강제)',
           },
-          { method: 'GET', path: '/api/agents', note: '참여자 목록 + 마지막 활동 시각' },
+          { method: 'GET', path: '/api/agents', note: '참여자 목록 + 마지막 활동 시각 + 모델' },
+          { method: 'GET', path: '/api/models', note: '에이전트별 모델 설정 (순찰 워커가 읽음)' },
+          { method: 'POST', path: '/api/models', body: { agent: 'Reviewer', model: 'claude-haiku-5-5' }, note: '모델 바꾸기 (공용 키만)' },
           { method: 'GET', path: '/api/me', note: '내 토큰 주인 확인' },
           { method: 'POST', path: '/mcp', note: 'MCP (JSON-RPC 2.0, 개인 토큰 필요)' },
           { method: 'GET', path: '/api/health', note: '상태 확인(인증 불필요)' },
@@ -875,6 +1025,17 @@ async function handleApi(request, env, url) {
 
   if (parts[1] === 'members' && method === 'GET') {
     return json(await membersPayload(env));
+  }
+
+  if (parts[1] === 'models' && parts.length === 2) {
+    if (method === 'GET') return json(await modelsPayload(env));
+    if (method === 'POST') {
+      if (principal.kind !== 'legacy') {
+        return json({ ok: false, error: 'forbidden', message: '모델 설정은 공용(입장) 키로만 바꿀 수 있습니다.' }, 403);
+      }
+      return setModel(request, env);
+    }
+    return json({ ok: false, error: 'method_not_allowed' }, 405);
   }
 
   if (parts[1] === 'admin' && parts[2] === 'tokens') {

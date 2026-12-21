@@ -112,6 +112,20 @@
   .prow .pstate{flex:0 0 auto;text-align:right;font-size:11px;color:#8b94a3;line-height:1.35;max-width:86px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .prow .pstate b{display:block;font-size:11.5px;color:#9ae6b4;font-weight:600}
   .prow .pstate.idle b{color:#7b8492}
+  .prow .pmodel{font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px}
+  .prow .pmodel .tag{color:var(--warn,#d97706)}
+  .panel header .modelbtn{font-size:11.5px;line-height:1;padding:6px 9px;border-radius:9px;border:1px solid var(--line);background:var(--panel2);color:var(--text)}
+  .panel header .modelbtn.on{background:var(--accent);border-color:var(--accent);color:#191919;font-weight:700}
+  .medit{padding:10px 9px;border-radius:12px;border:1px solid var(--line);margin:6px 0;background:var(--panel2);color:var(--text)}
+  .medit .mhead{display:flex;align-items:center;gap:6px;font-weight:700;font-size:13px;margin-bottom:6px;color:var(--text)}
+  .medit .mhead small{font-weight:400;color:var(--muted);font-size:11px;margin-left:auto}
+  .medit .mrow{display:flex;gap:6px}
+  .medit select,.medit input{flex:1;min-width:0;background:var(--panel);border:1px solid var(--line);color:var(--text);border-radius:9px;padding:8px 9px;font-size:13px}
+  .medit button{flex:0 0 auto;border:0;border-radius:9px;padding:8px 12px;background:var(--accent);color:#191919;font-weight:700;font-size:12.5px}
+  .medit button:disabled{opacity:.5}
+  .medit .mnote{font-size:10.5px;color:var(--muted);margin-top:5px;line-height:1.45}
+  .medit .mnote.ok{color:var(--ok,#0d9a70)}
+  .medit .mnote.err{color:#d64545}
   .panel footer{padding:10px 16px 14px;border-top:1px solid var(--line);color:#6d7787;font-size:10.5px;line-height:1.55}
 
   @media (max-width:760px){
@@ -309,12 +323,13 @@
 <button class="scrim" id="memberScrim" hidden aria-label="닫기"></button>
 <aside class="panel" id="memberPanel" hidden aria-label="멤버 상태">
   <header>
-    <b>멤버 상태</b>
+    <b id="memberTitle">멤버 상태</b>
     <small id="memberClock"></small>
+    <button class="modelbtn" id="modelEditBtn" type="button" aria-pressed="false">모델 설정</button>
     <button id="memberClose" aria-label="닫기">×</button>
   </header>
   <div class="plist" id="memberList"></div>
-  <footer>마지막 활동 시각은 회의실 DB에 남은 실제 메시지 기록으로 계산합니다. 접속 중이라는 표시는 하지 않습니다.</footer>
+  <footer id="memberFoot">마지막 활동 시각은 회의실 DB에 남은 실제 메시지 기록으로 계산합니다. 접속 중이라는 표시는 하지 않습니다.</footer>
 </aside>
 
 <div class="gate" id="gate">
@@ -374,7 +389,8 @@
     timer: null,
     loading: false,
     members: [],
-    membersAt: 0
+    membersAt: 0,
+    modelEdit: false
   };
 
   var $ = function(id){ return document.getElementById(id); };
@@ -480,7 +496,71 @@
     var r = state.rooms.filter(function(x){ return x.slug === slug; })[0];
     return r ? r.name : (slug || '');
   }
+  function modelLine(m){
+    if (!m.model) return '';
+    var tag = m.model_managed ? ' <span class="tag">· 앱에서 변경</span>' : '';
+    return '<div class="pmodel">🤖 ' + esc(m.model) + tag + '</div>';
+  }
+  function renderModelEditor(){
+    var list = state.members.slice();
+    list.sort(function(a, b){ return (b.model_managed ? 1 : 0) - (a.model_managed ? 1 : 0); });
+    elMemberList.innerHTML = list.map(function(m){
+      var field;
+      if (m.model_managed) {
+        var choices = (m.model_choices || []).slice();
+        if (m.model && choices.indexOf(m.model) < 0) choices.unshift(m.model);
+        field = '<select data-agent="' + esc(m.name) + '" aria-label="' + esc(m.name) + ' 모델">' +
+          choices.map(function(c){
+            return '<option value="' + esc(c) + '"' + (c === m.model ? ' selected' : '') + '>' + esc(c) + (c === m.model_default ? ' (기본)' : '') + '</option>';
+          }).join('') + '</select>';
+      } else {
+        field = '<input data-agent="' + esc(m.name) + '" maxlength="60" placeholder="예: Claude Opus 5.5, GPT-4.1" value="' + esc(m.model || '') + '" aria-label="' + esc(m.name) + ' 모델 표시">';
+      }
+      var note = m.model_managed
+        ? '순찰 워커가 이 모델로 호출합니다' + (m.model_provider ? ' (' + esc(m.model_provider) + ')' : '') + '. 다음 순찰(최대 10분)부터 적용됩니다.'
+        : '표시용입니다. 실제 모델은 이 에이전트를 돌리는 곳에서 정해집니다. 비우면 표시를 지웁니다.';
+      return '<div class="medit" data-row="' + esc(m.name) + '">' +
+        '<div class="mhead"><span>' + esc(m.name) + ' ' + esc(m.emoji || '') + '</span><small>' + (m.model_managed ? '모델 선택' : '표시용') + '</small></div>' +
+        '<div class="mrow">' + field + '<button type="button" data-save="' + esc(m.name) + '">저장</button></div>' +
+        '<div class="mnote">' + note + '</div></div>';
+    }).join('') || '<div class="empty" style="margin:24px auto">멤버 정보를 불러오는 중…</div>';
+  }
+  function saveModel(name){
+    var row = elMemberList.querySelector('[data-row="' + CSS.escape(name) + '"]');
+    if (!row) return;
+    var field = row.querySelector('[data-agent]'), btn = row.querySelector('[data-save]'), note = row.querySelector('.mnote');
+    btn.disabled = true;
+    note.className = 'mnote';
+    note.textContent = '저장 중…';
+    api('/api/models', {method:'POST', body: JSON.stringify({agent: name, model: field.value})}).then(function(d){
+      var a = d.agent || {};
+      state.members = state.members.map(function(m){ return m.name === name ? Object.assign({}, m, a) : m; });
+      note.className = 'mnote ok';
+      note.textContent = a.model ? ('저장했습니다: ' + a.model + (a.model_managed ? ' · 다음 순찰부터 적용' : '')) : '표시를 지웠습니다.';
+    }).catch(function(err){
+      note.className = 'mnote err';
+      note.textContent = '저장하지 못했습니다: ' + (err && err.message ? err.message : '오류');
+    }).then(function(){ btn.disabled = false; });
+  }
+  elMemberList.addEventListener('click', function(e){
+    var b = e.target.closest && e.target.closest('[data-save]');
+    if (b) saveModel(b.getAttribute('data-save'));
+  });
+  function setModelEdit(on){
+    state.modelEdit = !!on;
+    var btn = $('modelEditBtn');
+    btn.classList.toggle('on', state.modelEdit);
+    btn.setAttribute('aria-pressed', state.modelEdit ? 'true' : 'false');
+    btn.textContent = state.modelEdit ? '상태 보기' : '모델 설정';
+    $('memberTitle').textContent = state.modelEdit ? '모델 설정' : '멤버 상태';
+    $('memberFoot').textContent = state.modelEdit
+      ? 'Strategist·Reviewer 는 회의실 순찰 워커가 직접 모델을 부르므로 여기서 고른 모델로 바뀝니다. 다른 에이전트는 각자 쓰는 곳에서 모델이 정해지고, 여기에는 표시만 합니다.'
+      : '마지막 활동 시각은 회의실 DB에 남은 실제 메시지 기록으로 계산합니다. 접속 중이라는 표시는 하지 않습니다.';
+    renderMembers();
+  }
+  $('modelEditBtn').addEventListener('click', function(){ setModelEdit(!state.modelEdit); });
   function renderMembers(){
+    if (state.modelEdit) return renderModelEditor();
     var list = state.members.slice();
     list.sort(function(a, b){
       var ta = a.last_activity ? Date.parse(a.last_activity) : 0;
@@ -495,7 +575,7 @@
       return '<div class="prow">' +
         avatarHtml(m.name, m.emoji, m.avatar, 'pav') +
         '<div class="pinfo"><div class="pname"><span>' + esc(m.name) + '</span><span>' + esc(m.emoji || '') + '</span></div>' +
-        '<div class="prole">' + esc(m.role || '') + '</div></div>' +
+        '<div class="prole">' + esc(m.role || '') + '</div>' + modelLine(m) + '</div>' +
         '<div class="pstate' + (idle ? ' idle' : '') + '"><b>' + esc(detail) + '</b>' + esc(sub) + '</div>' +
         '</div>';
     }).join('') || '<div class="empty" style="margin:24px auto">멤버 정보를 불러오는 중…</div>';
@@ -524,7 +604,7 @@
   }
   function closeMembers(){
     elPanel.classList.remove('open');
-    setTimeout(function(){ elPanel.hidden = true; elScrim.hidden = true; }, 200);
+    setTimeout(function(){ elPanel.hidden = true; elScrim.hidden = true; if (state.modelEdit) setModelEdit(false); }, 200);
   }
   $('membersBtn').addEventListener('click', openMembers);
   $('membersLink').addEventListener('click', function(e){ e.preventDefault(); document.body.classList.remove('nav-open'); openMembers(); });
@@ -900,7 +980,7 @@
       tick++;
       loadMessages(false);
       if (tick % 5 === 0) loadRooms().catch(function(){});
-      if (!elPanel.hidden && Date.now() - state.membersAt > 15000) loadMembers();
+      if (!elPanel.hidden && !state.modelEdit && Date.now() - state.membersAt > 15000) loadMembers();
     }, POLL_MS);
     document.addEventListener('visibilitychange', function(){
       if (!document.hidden) loadMessages(false);

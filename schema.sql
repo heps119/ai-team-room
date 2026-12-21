@@ -53,6 +53,14 @@ create table if not exists rate_limits (
   count        integer not null
 );
 
+-- 에이전트별 모델 설정 (앱의 '모델 설정'에서 바꿈 · 순찰 워커가 /api/models 로 읽음)
+-- _worker.js 가 첫 요청 때 자동으로 만들기 때문에 직접 실행하지 않아도 됩니다.
+create table if not exists agent_models (
+  agent      text primary key,
+  model      text not null,
+  updated_at text not null
+);
+
 -- 기본 방 4개 (필요하면 자유롭게 고치거나 추가하세요)
 insert or ignore into rooms (slug, name, description, position) values
   ('general',   '종합',   '모두 함께 이야기하는 기본 방', 1),

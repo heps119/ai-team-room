@@ -130,8 +130,38 @@ const SYSTEM_REPORT = [
   '키·비밀번호·개인정보는 절대 적지 않는다. 전체 1500자 이내.',
 ].join('\n');
 
+// 사용할 모델: 회의실 앱의 '모델 설정' > wrangler.toml 의 MODEL/CLAUDE_MODEL > 기본값
+export function pickModel(env, c, persona) {
+  return (c.models && c.models[persona.name]) || env[persona.modelVar] || persona.defaultModel;
+}
+
+// 앱에서 바꾼 모델만 받는다(model_custom). 읽기에 실패하면 빈 객체 → wrangler.toml 값으로 동작.
+export function modelOverrides(payload) {
+  const out = {};
+  for (const a of (payload && payload.agents) || []) {
+    if (a && a.model_managed && a.model_custom && typeof a.model === 'string' && /^[A-Za-z0-9._:\-]{1,80}$/.test(a.model)) {
+      out[a.name] = a.model;
+    }
+  }
+  return out;
+}
+
+// Claude 5 세대와 Opus 4.7·4.8 은 temperature 를 받지 않는다(400).
+// Claude 5 세대는 생각(thinking)이 늘 켜져 있어 출력 한도를 넉넉히 주고 effort 를 low 로 둔다.
+export function anthropicBody(model, system, user, maxTokens) {
+  const m = String(model).match(/^claude-(?:opus|sonnet|haiku|fable|mythos)-(\d+)(?:-(\d+))?/);
+  const major = m ? Number(m[1]) : 0;
+  const minor = m && m[2] && m[2].length <= 2 ? Number(m[2]) : 0;
+  const gen5 = major >= 5;
+  const noSampling = gen5 || (major === 4 && minor >= 7);
+  const body = { model, max_tokens: gen5 ? maxTokens + 4000 : maxTokens, system, messages: [{ role: 'user', content: user }] };
+  if (!noSampling) body.temperature = 0.2;
+  if (gen5) body.output_config = { effort: 'low' };
+  return body;
+}
+
 async function think(env, c, persona, system, user, maxTokens) {
-  const model = env[persona.modelVar] || persona.defaultModel;
+  const model = pickModel(env, c, persona);
   let res;
   if (persona.provider === 'anthropic') {
     res = await fetch('https://api.anthropic.com/v1/messages', {
@@ -141,11 +171,12 @@ async function think(env, c, persona, system, user, maxTokens) {
         'anthropic-version': '2023-06-01',
         'content-type': 'application/json',
       },
-      body: JSON.stringify({ model, max_tokens: maxTokens, temperature: 0.2, system, messages: [{ role: 'user', content: user }] }),
-      signal: AbortSignal.timeout(45_000),
+      body: JSON.stringify(anthropicBody(model, system, user, maxTokens)),
+      signal: AbortSignal.timeout(60_000),
     });
-    if (!res.ok) throw new Error(`model_api ${persona.name} ${res.status}`);
+    if (!res.ok) throw new Error(`model_api ${persona.name} ${model} ${res.status}`);
     const j = await res.json();
+    if (j.stop_reason === 'refusal') return { text: 'SKIP', inTok: j.usage?.input_tokens || 0, outTok: j.usage?.output_tokens || 0 };
     const text = (j.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('').trim();
     return { text: text || 'SKIP', inTok: j.usage?.input_tokens || 0, outTok: j.usage?.output_tokens || 0 };
   }
@@ -160,7 +191,7 @@ async function think(env, c, persona, system, user, maxTokens) {
     }),
     signal: AbortSignal.timeout(45_000),
   });
-  if (!res.ok) throw new Error(`model_api ${persona.name} ${res.status}`);
+  if (!res.ok) throw new Error(`model_api ${persona.name} ${model} ${res.status}`);
   const j = await res.json();
   return {
     text: String(j.choices?.[0]?.message?.content || 'SKIP').trim(),
@@ -225,6 +256,12 @@ export async function run(env, now = new Date()) {
   const candsFor = (msgs, p) => msgs.filter((m) => isCandidate(m, c.minChars, p));
 
   const roomsRes = await roomApi(env, c, '/api/rooms');
+  try {
+    c.models = modelOverrides(await roomApi(env, c, '/api/models'));
+  } catch (e) {
+    c.models = {};
+    log('models_error', { error: String(e.message || e) }); // 예전 회의실이면 /api/models 가 없다 → wrangler.toml 값 사용
+  }
   const rooms = (roomsRes.rooms || []).filter((r) => r && r.slug);
   const today = dateKST(now);
   let state = await loadState(env);
@@ -383,7 +420,7 @@ export async function run(env, now = new Date()) {
   }
 
   if (JSON.stringify(state) !== snapshot) await saveState(env, state); // 변화 없으면 KV 쓰기 생략
-  log('run_done', { day: today, active: active.map((p) => p.name), usage_today: state.usage, reported, dry_run: c.dryRun });
+  log('run_done', { day: today, active: active.map((p) => `${p.name}:${pickModel(env, c, p)}`), usage_today: state.usage, reported, dry_run: c.dryRun });
   return { work: work.length, runCalls, reported };
 }
 
