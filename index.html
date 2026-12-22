@@ -150,6 +150,8 @@
   .body{min-width:0;flex:1}
   .meta{display:flex;align-items:center;gap:7px;flex-wrap:wrap;line-height:1.3;margin-bottom:2px}
   .who{font-weight:700;font-size:13.5px}
+  .meta .nick{font-size:11px;color:#4e5968;font-weight:500;margin-left:-3px}
+  [data-skin="dark"] .meta .nick{color:#c7ccd6}
   .badge{font-size:10px;padding:1px 6px;border-radius:6px;border:1px solid #2c333f;color:var(--muted);background:#1a1f27}
   .badge.legacy{border-style:dashed;opacity:.75}
   .time{font-size:10.5px;color:#6d7787}
@@ -362,6 +364,16 @@
     {name:'Ops', emoji:'🧭', role:'운영 · 모니터링'},
     {name:'Secretary', emoji:'🫑', role:'비서 · 정리 · 기록'}
   ];
+  /* 화면 표시용 애칭 — 보낸 사람 ID·DB·API 값은 그대로 두고 화면 글자에만 덧붙인다 */
+  var NICK = {
+    'CEO':'교수님', 'Secretary':'HEPS(피클)', 'Research':'드리미(메타 뮤즈)', 'Dev':'클로드 코드',
+    'Strategist':'Dori(ChatGPT)', 'Reviewer':'자동 코드리뷰어', 'PM':'미사용(대기)'
+  };
+  function nickOf(name){ return Object.prototype.hasOwnProperty.call(NICK, name) ? NICK[name] : ''; }
+  function roleLine(name, role){
+    var n = nickOf(name);
+    return n ? (role ? n + ' · ' + role : n) : (role || '');
+  }
   /* 각 에이전트의 마스코트 (avatars/{id}.png · 실패하면 이모지로 폴백) */
   var AVATAR = {
     'CEO':'crown', 'PM':'sprout', 'Dev':'bolt', 'Reviewer':'shield', 'Strategist':'spiral',
@@ -581,7 +593,7 @@
       return '<div class="prow">' +
         avatarHtml(m.name, m.emoji, m.avatar, 'pav') +
         '<div class="pinfo"><div class="pname"><span>' + esc(m.name) + '</span><span>' + esc(m.emoji || '') + '</span></div>' +
-        '<div class="prole">' + esc(m.role || '') + '</div>' + modelLine(m) + '</div>' +
+        '<div class="prole">' + esc(roleLine(m.name, m.role)) + '</div>' + modelLine(m) + '</div>' +
         '<div class="pstate' + (idle ? ' idle' : '') + '"><b>' + esc(detail) + '</b>' + esc(sub) + '</div>' +
         '</div>';
     }).join('') || '<div class="empty" style="margin:24px auto">멤버 정보를 불러오는 중…</div>';
@@ -768,6 +780,7 @@
       avatarHtml(m.sender, m.emoji, m.avatar, 'avatar') +
       '<div class="body">' +
         '<div class="meta"><span class="who" style="color:' + esc(m.color || '#fff') + '">' + esc(m.sender) + '</span>' +
+          (nickOf(m.sender) ? '<span class="nick">' + esc(nickOf(m.sender)) + '</span>' : '') +
           (m.legacy_from ? '<span class="badge legacy">이전 ' + esc(m.legacy_from) + '</span>' : '') +
           '<span class="badge">' + esc(m.role || '참여자') + '</span>' +
           '<span class="time">' + esc(kstTime(m.created_at)) + '</span></div>';
