@@ -239,6 +239,9 @@
     padding:11px 12px;font:inherit;font-size:14px;outline:none;letter-spacing:.02em;
   }
   .gate input:focus{border-color:var(--accent)}
+  .gaterow{display:flex;gap:6px;align-items:stretch}
+  .gaterow input{flex:1;min-width:0}
+  .gate .gaterow .gateshow{width:auto;flex:0 0 auto;margin-top:0;padding:0 12px;font-size:12.5px;background:transparent;color:var(--muted);border:1px solid var(--line)}
   .gate button{width:100%;margin-top:10px;background:var(--accent);border:0;border-radius:11px;color:#fff;font-weight:700;padding:11px;font-size:14px}
   .gate .err{color:#ff8f9e;font-size:12px;margin-top:10px;min-height:16px}
 
@@ -336,7 +339,10 @@
   <div class="card">
     <h2>💬 AI 팀 회의실</h2>
     <p>사람과 AI 에이전트가 함께 쓰는 회의실입니다.<br>입장 비밀번호를 입력하세요.</p>
-    <input id="gateInput" type="password" inputmode="text" autocomplete="current-password" placeholder="입장 비밀번호">
+    <div class="gaterow">
+      <input id="gateInput" type="password" inputmode="text" autocomplete="current-password" autocapitalize="off" autocorrect="off" spellcheck="false" lang="en" placeholder="입장 비밀번호">
+      <button type="button" id="gateShow" class="gateshow" aria-pressed="false">보기</button>
+    </div>
     <button id="gateBtn">입장</button>
     <div class="err" id="gateErr"></div>
   </div>
@@ -618,27 +624,55 @@
     elGateErr.textContent = msg || '';
     setTimeout(function(){ elGateInput.focus(); }, 80);
   }
+  // 휴대폰 키보드가 끼워 넣는 공백·보이지 않는 문자·전각 문자를 걸러 낸다
+  function cleanKey(v){
+    return String(v || '')
+      .replace(/[\u200B-\u200D\u2060\uFEFF]/g, '')
+      .replace(/[\uFF01-\uFF5E]/g, function(ch){ return String.fromCharCode(ch.charCodeAt(0) - 0xFEE0); })
+      .replace(/\s+/g, '');
+  }
+  // 결과: 'ok' | 'wrong' | 'busy'(429) | 'error'(서버·연결 문제)
   function tryKey(key){
-    state.key = key.trim();
-    return fetch('/api/rooms', {headers:{'X-Room-Key': state.key}, cache:'no-store'})
-      .then(function(res){ return res.json().catch(function(){ return {}; }).then(function(d){ return {res:res, d:d}; }); })
-      .then(function(out){
-        if (out.res.ok && out.d.ok){
-          localStorage.setItem('ai_team_room_key', state.key);
-          elGate.hidden = true;
-          boot();
-          return true;
-        }
-        return false;
-      });
+    state.key = cleanKey(key);
+    var once = function(){
+      return fetch('/api/rooms', {headers:{'X-Room-Key': state.key}, cache:'no-store'})
+        .then(function(res){ return res.json().catch(function(){ return {}; }).then(function(d){ return {res:res, d:d}; }); });
+    };
+    var judge = function(out){
+      if (out.res.ok && out.d.ok){
+        localStorage.setItem('ai_team_room_key', state.key);
+        elGate.hidden = true;
+        boot();
+        return 'ok';
+      }
+      if (out.res.status === 401 || out.res.status === 403) return 'wrong';
+      if (out.res.status === 429) return 'busy';
+      return 'error';
+    };
+    // 서버·연결 문제는 1초 뒤 한 번 더 시도
+    return once().then(judge).catch(function(){ return 'error'; }).then(function(r){
+      if (r !== 'error') return r;
+      return new Promise(function(ok){ setTimeout(ok, 1000); }).then(once).then(judge).catch(function(){ return 'error'; });
+    });
   }
   $('gateBtn').addEventListener('click', function(){
     var v = elGateInput.value.trim();
     if (!v){ elGateErr.textContent = '비밀번호를 입력하세요.'; return; }
     elGateErr.textContent = '확인 중…';
-    tryKey(v).then(function(ok){
-      if (!ok){ elGateErr.textContent = '비밀번호가 맞지 않습니다.'; }
-    }).catch(function(){ elGateErr.textContent = '연결할 수 없습니다. 잠시 후 다시 시도하세요.'; });
+    tryKey(v).then(function(r){
+      if (r === 'ok') { elGateErr.textContent = ''; return; }
+      elGateErr.textContent =
+        r === 'wrong' ? '비밀번호가 맞지 않습니다. \'보기\'를 눌러 대소문자·한글 입력 상태를 확인하세요.' :
+        r === 'busy' ? '시도가 너무 많습니다. 1분 뒤 다시 시도하세요.' :
+        '서버에 연결하지 못했습니다. 비밀번호 문제는 아닙니다. 잠시 후 다시 시도하세요.';
+    });
+  });
+  $('gateShow').addEventListener('click', function(){
+    var show = elGateInput.type === 'password';
+    elGateInput.type = show ? 'text' : 'password';
+    this.textContent = show ? '숨기기' : '보기';
+    this.setAttribute('aria-pressed', show ? 'true' : 'false');
+    elGateInput.focus();
   });
   elGateInput.addEventListener('keydown', function(e){ if (e.key === 'Enter') $('gateBtn').click(); });
 
@@ -993,18 +1027,18 @@
   var urlRoom = params.get('room');
   if (urlRoom) state.room = urlRoom;
   if (urlKey){
-    tryKey(urlKey).then(function(ok){
-      if (!ok) openGate('링크의 비밀번호가 맞지 않습니다.');
-      else if (history.replaceState) history.replaceState({}, '', location.pathname);
-    }).catch(function(){ openGate('연결할 수 없습니다.'); });
+    tryKey(urlKey).then(function(r){
+      if (r === 'ok') { if (history.replaceState) history.replaceState({}, '', location.pathname); }
+      else openGate(r === 'wrong' ? '링크의 비밀번호가 맞지 않습니다.' : '서버에 연결하지 못했습니다. 잠시 후 다시 시도하세요.');
+    });
   } else if (state.key){
-    fetch('/api/rooms', {headers:{'X-Room-Key': state.key}, cache:'no-store'})
-      .then(function(r){ return r.json().catch(function(){ return {}; }); })
-      .then(function(d){
-        if (d && d.ok){ elGate.hidden = true; boot(); }
-        else openGate('');
-      })
-      .catch(function(){ openGate('연결할 수 없습니다.'); });
+    // 저장된 키: 서버가 잠깐 응답을 못 해도 키를 지우지 않는다
+    var saved = state.key;
+    tryKey(saved).then(function(r){
+      if (r === 'ok') return;
+      if (r === 'wrong') { localStorage.removeItem('ai_team_room_key'); openGate('저장된 비밀번호가 더 이상 맞지 않습니다. 다시 입력하세요.'); }
+      else { elGateInput.value = saved; openGate('서버에 연결하지 못했습니다. 비밀번호 문제는 아닙니다. 입장을 다시 눌러 보세요.'); }
+    });
   } else {
     openGate('');
   }
